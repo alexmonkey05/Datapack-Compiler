@@ -542,13 +542,13 @@ if(is_module()){
 }
 ```
 ### divide(int|float|double var, int|float|double var2)
-- `var / var2`를 소수점 아래 5자리까지 계산해준다
+- `var / var2`를 계산한다. 26.3 이상은 float compute를 사용하며, 이전 버전은 기존 디스플레이 연산으로 소수점 아래 5자리까지 계산한다.
 - 반환값의 타입은 `float`이다
 ```
 print(divide(1, 2))
 ```
 ### multiply(int|float|double var, int|float|double var2)
-- `var * var2`를 소수점 아래 5자리까지 계산해준다
+- `var * var2`를 계산한다. 26.3 이상은 float compute를 사용하며, 이전 버전은 기존 디스플레이 연산으로 소수점 아래 5자리까지 계산한다.
 - 반환값의 타입은 `float`이다
 ```
 print(multiply(2, 3))
@@ -573,21 +573,20 @@ print(int("3"))
 | --- | --- |
 | `abs(x)`, `negate(x)` | 절댓값, 부호 반전 |
 | `avg(x, ...)`, `min(x, ...)`, `max(x, ...)` | 평균, 최솟값, 최댓값 (인자 1개 이상) |
-| `add(x, ...)`, `mul(x, ...)`, `length(x, ...)` | 합, 곱, 제곱합의 제곱근 (인자 1개 이상) |
-| `sub(a, b)`, `div(a, b)`, `mod(a, b)`, `pow(base, exponent)` | 빼기, 나누기, 나머지, 거듭제곱 |
+| `length(x, ...)` | 제곱합의 제곱근 (인자 1개 이상) |
+| `pow(base, exponent)` | 거듭제곱 |
 | `floor(x)`, `ceil(x)`, `truncate(x)`, `round(x)` | 내림, 올림, 0 방향 절삭, 반올림 (동률은 양의 무한대 방향) |
 | `sin(x)`, `cos(x)`, `sqrt(x)` | 라디안 단위 사인·코사인, 제곱근 |
 | `uniform(min, max)` | 범위 내 실수 난수 |
 | `floor_div(a, b)`, `floor_mod(a, b)` | 정수 내림 나눗셈과 나머지 |
 | `binomial(n, p)` | `n`회 시행, 성공 확률 `p`인 이항분포 난수 |
 
-기본 반환값은 단정밀도 `float`입니다. `floor_div`, `floor_mod`, `binomial`은 정수를 반환하며, 각각 `a`·`b` 또는 `n`에 32비트 정수를 받습니다. `p`는 0~1 범위입니다. 기존 이항 `/` 연산은 정수 내림 나눗셈이므로 실수 나눗셈에는 `div`를 사용하세요. 실행 중 0 나눗셈·정의역 오류 등은 Minecraft의 compute 규칙을 따릅니다.
+기본 반환값은 단정밀도 `float`입니다. `floor_div`, `floor_mod`, `binomial`은 정수를 반환하며, 각각 `a`·`b` 또는 `n`에 32비트 정수를 받습니다. `p`는 0~1 범위입니다. 기본 산술은 `+`, `-`, `*`, `/`, `%` 연산자를 사용하며, 이항 `/`는 정수 내림 나눗셈입니다. 실행 중 0 나눗셈·정의역 오류 등은 Minecraft의 compute 규칙을 따릅니다.
 
 ```text
 var average = avg(1, 2)       // 1.5f
 var magnitude = length(3, 4) // 5.0f
 var root = sqrt(abs(-9))     // 3.0f
-var quotient = div(5, 2)     // 2.5f
 ```
 
 전체 예제 및 엣지케이스: `example/compute.planet`. 26.3으로 컴파일한 뒤 `/reload`하면 예상값과 실제값을 출력한다. 개별 형변환 테스트는 `/function <namespace>:test_compute_conversions`로 재실행할 수 있다. 명령 문법과 연산 정의: [Minecraft 26.3 공식 변경 사항](https://www.minecraft.net/en-us/article/minecraft-java-edition-26-3).

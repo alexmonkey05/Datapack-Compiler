@@ -4,11 +4,6 @@ var absolute = abs(value)
 var average = avg(1, 2, absolute)
 var minimum = min(3, 1, 2)
 var maximum = max(3, 1, 2)
-var total = add(1, 2, 3)
-var product = mul(2, 3, 4)
-var difference = sub(5.5, 2)
-var quotient = div(5, 2)
-var remainder = mod(5.5, 2)
 var power = pow(2, 3)
 var magnitude = length(3, 4)
 var root = sqrt(abs(-9))
@@ -23,7 +18,7 @@ var random_value = uniform(0, 1)
 var trials = binomial(10, 0.5)
 var integer_quotient = floor_div(-7, 3)
 var integer_remainder = floor_mod(-7, 3)
-print(absolute, average, magnitude, root, quotient)
+print(absolute, average, magnitude, root)
 
 # ============================================================
 # Minecraft 26.3+ compute / 이항연산 수동 검증
@@ -83,7 +78,7 @@ def test_compute_comparisons(){
 }
 
 def test_compute_aggregates(){
-    print("=== abs, negate, avg, min, max, add, mul, length ===")
+    print("=== abs, negate, avg, min, max, length ===")
     print("[G01] abs(-2.5) | expected=2.5 | actual=", abs(-2.5))
     print("[G02] abs(0) | expected=0 | actual=", abs(0))
     print("[G03] abs(2.5) | expected=2.5 | actual=", abs(2.5))
@@ -97,30 +92,14 @@ def test_compute_aggregates(){
     print("[G11] min(7) | expected=7 | actual=", min(7))
     print("[G12] max(-9, -2.5, -2.5) | expected=-2.5 | actual=", max(-9, -2.5, -2.5))
     print("[G13] max(7) | expected=7 | actual=", max(7))
-    print("[G14] add(2.5, -2.5, 0) | expected=0 | actual=", add(2.5, -2.5, 0))
-    print("[G15] add(2.5) | expected=2.5 | actual=", add(2.5))
-    print("[G16] mul(-2, -3, 0.5) | expected=3 | actual=", mul(-2, -3, 0.5))
-    print("[G17] mul(2.5, 0) | expected=0 | actual=", mul(2.5, 0))
-    print("[G18] mul(-2.5) | expected=-2.5 | actual=", mul(-2.5))
     print("[G19] length(3, 4) | expected=5 | actual=", length(3, 4))
     print("[G20] length(-3, -4) | expected=5 | actual=", length(-3, -4))
     print("[G21] length(-2.5) | expected=2.5 | actual=", length(-2.5))
     print("[G22] length(0, 0, 0) | expected=0 | actual=", length(0, 0, 0))
-    # 2^24를 넘으면 float가 모든 정수를 구별하지 못한다.
-    print("[G23] add(16777216, 1) | expected=16777216 (float precision) | actual=", add(16777216, 1))
-    print("[G24] add(0.1, 0.2) | expected=approx 0.3 | actual=", add(0.1, 0.2))
 }
 
 def test_compute_numeric_pairs(){
-    print("=== sub, div, mod, pow, floor_div, floor_mod ===")
-    print("[P01] sub(2.5, 5) | expected=-2.5 | actual=", sub(2.5, 5))
-    print("[P02] sub(-2.5, -2.5) | expected=0 | actual=", sub(-2.5, -2.5))
-    print("[P03] div(5, 2) | expected=2.5 | actual=", div(5, 2))
-    print("[P04] div(-7, 3) | expected=approx -2.333333 | actual=", div(-7, 3))
-    print("[P05] div(0, 2) | expected=0 | actual=", div(0, 2))
-    print("[P06] mod(5.5, 2) | expected=1.5 | actual=", mod(5.5, 2))
-    print("[P07] mod(-5.5, 2) | expected=-1.5 | actual=", mod(-5.5, 2))
-    print("[P08] mod(5.5, -2) | expected=1.5 | actual=", mod(5.5, -2))
+    print("=== pow, floor_div, floor_mod ===")
     print("[P09] pow(2, 0) | expected=1 | actual=", pow(2, 0))
     print("[P10] pow(2, -3) | expected=0.125 | actual=", pow(2, -3))
     print("[P11] pow(-2, 3) | expected=-8 | actual=", pow(-2, 3))
@@ -186,7 +165,7 @@ def test_compute_nested(){
     var decimal_value = -2.5
     print("[N01] abs(variable -2.5) | expected=2.5 | actual=", abs(decimal_value))
     print("[N02] avg(abs(v), sqrt(9), 5) | expected=3.5 | actual=", avg(abs(decimal_value), sqrt(9), 5))
-    print("[N03] sqrt(add(pow(3,2),pow(4,2))) | expected=5 | actual=", sqrt(add(pow(3, 2), pow(4, 2))))
+    print("[N03] sqrt(pow(3,2) + pow(4,2)) | expected=5 | actual=", sqrt(pow(3, 2) + pow(4, 2)))
     print("[N04] avg(identity(2),identity(8)) | expected=5 | actual=", avg(compute_test_identity(2), compute_test_identity(8)))
     print("[N05] identity(2)+identity(8) | expected=10 | actual=", compute_test_identity(2) + compute_test_identity(8))
     print("[N06] (2+3)*(7-4) | expected=15 | actual=", (2 + 3) * (7 - 4))
@@ -194,7 +173,6 @@ def test_compute_nested(){
     var integer_value = -7
     print("[N08] floor_div(variable -7,3) | expected=-3 | actual=", floor_div(integer_value, 3))
     print("[N09] avg(1,2)+1 | expected=2 (integer binary) | actual=", avg(1, 2) + 1)
-    print("[N10] add(avg(1,2),1) | expected=2.5 (float function) | actual=", add(avg(1, 2), 1))
 }
 
 # 선택 실행: 아래 함수들은 정상 테스트에서 호출하지 않는다.
@@ -219,14 +197,10 @@ def test_compute_integer_failures(){
 # /function <namespace>:test_compute_float_domains
 # NaN/Infinity/정의역 밖 결과는 게임 규칙상 미정이므로 PASS 예상값을 두지 않는다.
 def test_compute_float_domains(){
-    print("[E07] div(1,0): undefined/non-finite result or command failure")
-    var undefined_division = div(1, 0)
     print("[E08] sqrt(-1): undefined/non-finite result or command failure")
     var undefined_root = sqrt(-1)
     print("[E09] pow(-2,0.5): undefined/non-finite result or command failure")
     var undefined_power = pow(-2, 0.5)
-    print("[E10] mod(1,0): undefined/non-finite result or command failure")
-    var undefined_modulo = mod(1, 0)
 }
 
 # 컴파일 오류 검증: 한 번에 한 줄씩 주석을 해제해 컴파일한다.

@@ -430,7 +430,6 @@ import test2
 - CLI/GUI 버전 목록에 26.2, 26.3 추가 및 최신 데이터팩 min_format/max_format 생성 지원
 - 26.3 이상에서 이항 산술연산과 int/float 형변환을 compute로 처리
 - abs, avg, min, max, pow, sqrt, sin, cos 등을 포함한 수치 내장 함수 23개 추가
-- 일반 Minecraft 명령 전처리를 분리해 나눗셈 문법과의 충돌 방지
-- example/compute.planet에 정상/경계값 136개와 선택 실행 실패 사례 10개 추가
+- `example/compute.planet`에 정상/경계값 136개와 선택 실행 실패 사례 10개 추가
 - compute 함수·형변환·버전 분기 회귀 테스트 10개 추가
-- README.md 및 README_en.md에 함수 목록, 형변환 규칙, 사용 예제 반영
+- `README.md` 및 `README_en.md`에 함수 목록, 형변환 규칙, 사용 예제 반영

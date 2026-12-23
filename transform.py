@@ -6,6 +6,9 @@ import json
 from compute_operations import compute_operator
 from compute_functions import compute_function
 from compute_conversions import compute_conversion
+from compute_expressions import compile_compute_expression, is_float_binary
+from call_arguments import bind_arguments, compile_print
+from compiler_context import SCORE_OPERATORS, compile_condition_function, compile_equality, compile_logic, compile_score_expression, compile_while, function_context
 from consts import COMPUTE_FUNCTIONS
 
 from consts import NEW_LINE, SCORE_TYPES, MINECRAFT_TYPES, TYPES, SCOREBOARD_NAME, STORAGE_NAME, NAMESPACE, MAIN_NAMESPACE, BUILT_IN_FUNCTION, OPERATION, OPERATOR_ID, CNAME, INT, ESCAPED_STRING, VariableComet, error_as_txt, Function, CometToken, planet_parser, CometClass
@@ -62,6 +65,8 @@ class DatapackGenerater:
                 self.filename,
                 f"{name} already defined",
             ))
+            # 함수 본문 안의 선언도 방문되므로 같은 함수 테이블에 미리 등록한다.
+            self.pre_scan_functions(tree.children[-1])
         else:
             for child in tree.children:
                 self.pre_scan_functions(child)
@@ -137,6 +142,9 @@ class DatapackGenerater:
         if visitor is not None:
             return visitor(node)
 
+        if node.data in SCORE_OPERATORS:
+            return compile_score_expression(self, node)
+
         children = [self.visit(child) for child in node.children]
         method = getattr(self, node.data, None)
         if method is not None:
@@ -209,19 +217,21 @@ class DatapackGenerater:
     #     folder = "/".join(dir_arr[1:])
     #     return folder
 
-    # var 스토리지에 저장 후 경로 리턴
-    def to_storage(self, tok):
+    def to_storage(self, tok, *, copy=False, temp=None):
+        """읽기용 원본 경로를 반환하고, copy=True이면 독립 임시값으로 보관한다."""
         var = tok.value
-        temp = self.get_temp()
+        command = tok.command if type(tok) == CometToken else ""
+        if var in self.variables and not copy:
+            return self.variables[var][-1].temp, command
+
+        if temp is None:
+            temp = self.get_temp()
         self.add_var(temp, temp)
         result = f"data remove storage {STORAGE_NAME} {temp}\n"
         if var in self.variables:
-            if type(tok) == CometToken: result += tok.command
-
-            if "." not in var[5:] and "[" not in var:
-                self.add_used_temp(temp)
-                return self.variables[var][-1].temp, result
-            return temp, result + f"data modify storage {STORAGE_NAME} {temp} set from storage {STORAGE_NAME} {var}\n"
+            # 선행 명령을 실행한 뒤 복사해야 함수 반환값/동적 인덱스의 현재 값을 보관한다.
+            path = self.variables[var][-1].temp
+            return temp, result + command + f"data modify storage {STORAGE_NAME} {temp} set from storage {STORAGE_NAME} {path}\n"
         
         if var[0] == "@":
             var = var.replace('"', '\\"')
@@ -231,7 +241,12 @@ class DatapackGenerater:
         return temp, f"data modify storage {STORAGE_NAME} {temp} set value {var}\n"
 
     def add_used_temp(self, var):
-        if f"{self.namespace}_temp" in var:
+        prefix = f"temp.{self.namespace}_"
+        if self.is_module:
+            prefix += f"{self.module_name}_"
+        prefix += "temp"
+        # 빌린 멤버/배열 경로는 독립 임시 슬롯이 아니므로 재사용 풀에 넣지 않는다.
+        if var.startswith(prefix) and var[len(prefix):].isdigit() and var not in self.used_temp:
             self.used_temp.append(var)
             if var in self.variables: del(self.variables[var])
 
@@ -244,6 +259,8 @@ class DatapackGenerater:
         return filename
 
     def write(self, full_txt):
+        # 내용이 없는 함수/블록도 호출 대상 파일은 존재해야 한다.
+        filedata.setdefault(self.current_dir + self.current_file, "")
         txt_arr = full_txt.split("\n")
         # print(txt_arr)
         for txt in txt_arr:
@@ -431,14 +448,21 @@ class DatapackGenerater:
     ## function ##
     ##############
 
-    def parse_return(self, command, function_temp):
+    def parse_return(self, command, function_temp=None):
         return_index = command.find(NEW_LINE)
         front_command = command[:return_index]
         back_command = command[return_index + 1:]
         second_return_index = back_command.find(NEW_LINE)
         return_value = back_command[:second_return_index]
         back_command = back_command[second_return_index + 1:]
-        return front_command + f"data modify storage {STORAGE_NAME} {function_temp} set from storage {STORAGE_NAME} {return_value}\n" + back_command
+        copy = (f"data modify storage {STORAGE_NAME} {function_temp} set from storage {STORAGE_NAME} {return_value}\n"
+                if function_temp is not None else "")
+        return front_command + copy + back_command
+
+    def finalize_returns(self, function_temp=None):
+        for filename in self.return_filenames:
+            key = self.current_dir + filename
+            filedata[key] = self.parse_return(filedata[key], function_temp)
     
 
     def visit_function_def(self, tree):
@@ -446,34 +470,24 @@ class DatapackGenerater:
         function_ = self.functions[name]
         body = tree.children[-1]
 
-        current_file = self.current_file
-        self.current_file = name + ".mcfunction"
-        self.write("\n")
-
-        self.enter_scope()
-        try:
-            for variable in function_.inputs:
-                if variable.name in self.using_variables[-1]:
-                    raise ValueError(error_as_txt(
-                        tree.children[0],
-                        "InvalidSyntaxError",
-                        self.filename,
-                        f"\"{variable.name}\" already defined",
-                    ))
-                self.add_var(variable.name, variable.temp)
-                self.using_variables[-1].append(variable.name)
-            self.visit_block(body, create_scope=False)
-        finally:
-            self.leave_scope()
-
-        for filename in self.return_filenames:
-            self.current_file = filename
-            filename_key = self.current_dir + filename
-            filedata[filename_key] = self.parse_return(filedata[filename_key], function_.temp)
-        self.return_filenames = []
-        self.current_file = current_file
-
-        self.used_return = {}
+        with function_context(self, name + ".mcfunction"):
+            self.write("\n")
+            self.enter_scope()
+            try:
+                for variable in function_.inputs:
+                    if variable.name in self.using_variables[-1]:
+                        raise ValueError(error_as_txt(
+                            tree.children[0],
+                            "InvalidSyntaxError",
+                            self.filename,
+                            f"\"{variable.name}\" already defined",
+                        ))
+                    self.add_var(variable.name, variable.temp)
+                    self.using_variables[-1].append(variable.name)
+                self.visit_block(body, create_scope=False)
+            finally:
+                self.leave_scope()
+            self.finalize_returns(function_.temp)
         return Token("function_def", name, tree.children[0].start_pos, tree.children[0].line, tree.children[0].column, tree.children[0].end_line, tree.children[0].end_column, tree.children[0].end_pos)
     # function_def에서 파라미터를 지역변수 리스트(self.variables)에 추가
     def parameter_list(self, items):
@@ -481,6 +495,11 @@ class DatapackGenerater:
         for child in items:
             parameters.append(VariableComet(child.value, self.get_var_temp()))
         return parameters
+
+    def visit_function_call(self, tree):
+        if self.version >= 260300 and is_float_binary(tree):
+            return compile_compute_expression(self, tree)
+        return self.function_call([self.visit(child) for child in tree.children])
 
     def function_call(self, items):
         name = items[0].value
@@ -507,15 +526,7 @@ class DatapackGenerater:
         # 만약 안 맞다면 에러 던지기
         self.is_parameter_cnt(function_.name, arguments, len(function_.inputs), items[0])
 
-        # 인자 넘겨주는 부분
-        for i in range(len(arguments)):
-            argument = arguments[i].children[0]
-            argument_value = argument.value
-            if argument_value in self.variables:
-                if type(argument) == CometToken: command += argument.command
-                command += f"data modify storage {STORAGE_NAME} {function_.inputs[i].temp} set from storage {STORAGE_NAME} {self.variables[argument_value][-1].temp}\n"
-            else:
-                command += f"data modify storage {STORAGE_NAME} {function_.inputs[i].temp} set value {argument_value}\n"
+        command = bind_arguments(self, arguments, function_.inputs)
         
         if self.is_module:
             command += f"function {self.namespace}:{self.module_name}/{name}\n"
@@ -524,40 +535,9 @@ class DatapackGenerater:
         return CometToken("function", self.functions[name].temp, items[0].start_pos, end_pos=items[0].end_pos, column=items[0].column, command=command, line=items[0].line)
     
     def fun_print(self, items):
-        arguments = items[1]
-        result_arr = []
-        result = ""
-        command = ""
-        for argument in arguments.children:
-            if type(argument) == CometToken:
-                result_arr.append('{"selector":"%s"}' % (argument.command))
-                continue
-
-            temp = argument.children[0]
-
-            if type(temp) == CometToken:
-                value = temp.value
-                command += temp.command
-                result_arr.append('{"nbt":"%s","storage":"%s"}' % (self.variables[value][-1].temp, STORAGE_NAME))
-                continue
-
-            if temp.value in self.variables:
-                result_arr.append('{"nbt":"%s","storage":"%s"}' % (self.variables[temp][-1].temp, STORAGE_NAME))
-                self.add_used_temp(temp)
-                continue
-            
-            if temp.type == CNAME: self.is_defined(temp)
-            elif temp.type == ESCAPED_STRING:
-                temp = temp.value[1:-1]
-            else: temp = temp.value
-            result_arr.append('{"text":"%s"}' % temp)
-            self.add_used_temp(temp)
-        for string in result_arr:
-            result += string + ",\" \", "
-        command += "tellraw @a [" + result[:-6] + "]\n"
-        return CometToken("function", "print", items[0].start_pos, end_pos=items[0].end_pos, column=items[0].column, command=command, line=items[0].line)
+        return compile_print(self, items)
     def fun_random(self, items):
-        input_nodes = items[1].children
+        input_nodes = items[1].children if len(items) > 1 else []
         self.is_parameter_cnt("random", input_nodes, 0, items[0])
         temp = self.get_temp()
         command = f"execute store result storage {STORAGE_NAME} {temp} float 0.001 run random value 0..1000\n"
@@ -805,6 +785,8 @@ data modify storage {STORAGE_NAME} {temp} set from storage {STORAGE_NAME} var1\n
             if type(input_node.children[0]) == CometToken: command = input_node.children[0].command + command
         return CometToken("len", temp, items[0].start_pos, end_pos=items[0].end_pos, column=items[0].column, command=command, line=items[0].line)
     def fun_divide(self, items):
+        if self.version >= 260300:
+            return compute_function(self, items)
         input_nodes = items[1].children
         self.is_parameter_cnt("divide", input_nodes, 2, items[0])
 
@@ -839,6 +821,8 @@ data modify storage {STORAGE_NAME} {temp} set from entity 0-0-0-0-a transformati
         self.add_var(temp, temp)
         return CometToken("divide", temp, items[0].start_pos, end_pos=items[0].end_pos, column=items[0].column, command=command, line=items[0].line)
     def fun_multiply(self, items):
+        if self.version >= 260300:
+            return compute_function(self, items)
         input_nodes = items[1].children
         self.is_parameter_cnt("multiply", input_nodes, 2, items[0])
 
@@ -887,41 +871,51 @@ data modify storage {STORAGE_NAME} {temp} set from entity 0-0-0-0-a transformati
     ## operator ##
     ##############
 
-    def score_operator(self, items, operator, uses_assignment = True):
+    def score_operator(self, items, operator, uses_assignment = True, *, temp=None):
         if self.version >= 260300 and uses_assignment:
             return compute_operator(self, items, operator)
+        if temp is None:
+            temp = self.get_temp()
+        # 오른쪽 중첩식이나 함수 호출도 계산하므로 연산별 독립 scoreboard를 사용한다.
+        left_score, right_score = f"#{temp}_left", f"#{temp}_right"
         result = ""
         var1 = items[0].value
         var2 = items[1].value
 
         if var1 in self.variables:
             if type(items[0]) == CometToken: result += items[0].command
-            result += f"execute store result score #temp {SCOREBOARD_NAME} run data get storage {STORAGE_NAME} {self.variables[var1][-1].temp}\n"
+            result += f"execute store result score {left_score} {SCOREBOARD_NAME} run data get storage {STORAGE_NAME} {self.variables[var1][-1].temp}\n"
         elif items[0].type == CNAME: self.is_defined(items[0])
-        else: result += f"scoreboard players set #temp {SCOREBOARD_NAME} {var1}\n"
+        else: result += f"scoreboard players set {left_score} {SCOREBOARD_NAME} {var1}\n"
 
         if var2 in self.variables:
             if type(items[1]) == CometToken: result += items[1].command
-            result += f"execute store result score #temp2 {SCOREBOARD_NAME} run data get storage {STORAGE_NAME} {self.variables[var2][-1].temp}\n"
+            result += f"execute store result score {right_score} {SCOREBOARD_NAME} run data get storage {STORAGE_NAME} {self.variables[var2][-1].temp}\n"
         elif items[1].type == CNAME: self.is_defined(items[1])
-        else: result += f"scoreboard players set #temp2 {SCOREBOARD_NAME} {var2}\n"
+        else: result += f"scoreboard players set {right_score} {SCOREBOARD_NAME} {var2}\n"
 
-        temp = self.get_temp()
         if uses_assignment:
-            result += f"scoreboard players operation #temp {SCOREBOARD_NAME} {operator}= #temp2 {SCOREBOARD_NAME}\n"
-            result += f"execute store result storage {STORAGE_NAME} {temp} int 1 run scoreboard players get #temp {SCOREBOARD_NAME}\n"
+            result += f"scoreboard players operation {left_score} {SCOREBOARD_NAME} {operator}= {right_score} {SCOREBOARD_NAME}\n"
+            result += f"execute store result storage {STORAGE_NAME} {temp} int 1 run scoreboard players get {left_score} {SCOREBOARD_NAME}\n"
         else:
-            result += f"execute store success storage {STORAGE_NAME} {temp} byte 1 run execute if score #temp {SCOREBOARD_NAME} {operator} #temp2 {SCOREBOARD_NAME}\n"
+            result += f"execute store success storage {STORAGE_NAME} {temp} byte 1 run execute if score {left_score} {SCOREBOARD_NAME} {operator} {right_score} {SCOREBOARD_NAME}\n"
         self.add_var(temp, temp)
         self.add_used_temp(var1)
         self.add_used_temp(var2)
         return CometToken("operator", temp, items[0].start_pos, end_pos=items[1].end_pos, column=items[0].column, command=result, line=items[0].line)
 
-    def equality_operator(self, items, is_equal):
+    def visit_equal(self, tree):
+        return compile_equality(self, tree, True)
+
+    def visit_not_equal(self, tree):
+        return compile_equality(self, tree, False)
+
+    def equality_operator(self, items, is_equal, *, temp=None):
         result = ""
         var1 = items[0].value
         var2 = items[1].value
-        temp = self.get_temp()
+        if temp is None:
+            temp = self.get_temp()
 
         if var1 in self.variables:
             if type(items[0]) == CometToken: result += items[0].command
@@ -970,9 +964,17 @@ data modify storage {STORAGE_NAME} {temp} set from entity 0-0-0-0-a transformati
             ], "*")
         return Token("INT", f"-{variable.value}", variable.start_pos, end_pos=variable.end_pos, column=variable.column, line=variable.line)
 
-    def and_operation(self, items):
+    def visit_and_operation(self, tree):
+        return compile_logic(self, tree, True)
+
+    def visit_or_operation(self, tree):
+        return compile_logic(self, tree, False)
+
+    def and_operation(self, items, *, left_temp=None):
         result = ""
-        storage_value1, to_storage_command1 = self.to_storage(items[0])
+        # 오른쪽 선행 명령이 원본 값이나 동적 인덱스를 바꿀 수 있어 왼쪽을 먼저 보관한다.
+        copy_left = type(items[1]) == CometToken and bool(items[1].command)
+        storage_value1, to_storage_command1 = self.to_storage(items[0], copy=copy_left, temp=left_temp)
         storage_value2, to_storage_command2 = self.to_storage(items[1])
         result += to_storage_command1 + to_storage_command2
 
@@ -988,9 +990,11 @@ execute if score #{temp} {SCOREBOARD_NAME} matches ..0 run data modify storage {
         self.add_var(temp, temp)
 
         return CometToken("operator", temp, items[0].start_pos, end_pos=items[1].end_pos, column=items[0].column, command=result, line=items[0].line)
-    def or_operation(self, items):
+    def or_operation(self, items, *, left_temp=None):
         result = ""
-        storage_value1, to_storage_command1 = self.to_storage(items[0])
+        # 오른쪽 선행 명령이 원본 값이나 동적 인덱스를 바꿀 수 있어 왼쪽을 먼저 보관한다.
+        copy_left = type(items[1]) == CometToken and bool(items[1].command)
+        storage_value1, to_storage_command1 = self.to_storage(items[0], copy=copy_left, temp=left_temp)
         storage_value2, to_storage_command2 = self.to_storage(items[1])
         result += to_storage_command1 + to_storage_command2
 
@@ -1124,8 +1128,14 @@ execute if score #{temp} {SCOREBOARD_NAME} matches ..0 run data modify storage {
             result += f"data modify storage {STORAGE_NAME} {self.variables[variable][-1].temp} set value {value}\n"
         return CometToken("operation", "set_variable", items[0].start_pos, end_pos=items[0].end_pos, column=items[0].column, command=result, line=items[0].line)
     
-    def nbt(self, items):
+    def visit_nbt(self, tree):
+        # 자식 식의 명령이 실행되는 동안 객체를 유지해야 하므로 목적지를 먼저 예약한다.
         temp = self.get_temp()
+        return self.nbt([self.visit(child) for child in tree.children], temp=temp)
+
+    def nbt(self, items, *, temp=None):
+        if temp is None:
+            temp = self.get_temp()
         item_cnt = len(items)
         if item_cnt == 0:
             self.add_var(temp, temp)
@@ -1170,10 +1180,16 @@ execute if score #{temp} {SCOREBOARD_NAME} matches ..0 run data modify storage {
         self.add_var(temp, temp)
         return CometToken("nbt", temp, items[0].children[0].start_pos, end_pos=items[0].children[0].end_pos, column=items[0].children[0].column, command=result, line=items[0].children[0].line)
 
-    def array(self, items):
+    def visit_array(self, tree):
+        # 배열도 자식 계산이 반납한 슬롯을 나중에 목적지로 고르면 값이 덮어써진다.
+        temp = self.get_temp()
+        return self.array([self.visit(child) for child in tree.children], temp=temp)
+
+    def array(self, items, *, temp=None):
         not_include_var = "["
         is_first = True
-        temp = self.get_temp()
+        if temp is None:
+            temp = self.get_temp()
         item_cnt = len(items)
         if item_cnt == 0:
             self.add_var(temp, temp)
@@ -1343,21 +1359,7 @@ execute if score #{temp} {SCOREBOARD_NAME} matches ..0 run data modify storage {
         return self.build_if_statement(tree)
 
     def visit_while_statement(self, tree):
-        command = ""
-        for break_temp in self.used_break:
-            command += f"scoreboard players reset #{break_temp} {SCOREBOARD_NAME}\n"
-        result = self.build_if_statement(tree, True)
-        result.command = command + result.command
-        # break에 쓰인 temp 메모리 풀어주기
-        for break_temp in self.used_break:
-            self.add_used_temp(break_temp)
-        self.used_break = []
-        
-        for temp in self.used_return:
-            value = self.used_return[temp]
-            result.command = f"scoreboard players reset #{temp} {SCOREBOARD_NAME}\n" + result.command + f"execute if score #{temp} {SCOREBOARD_NAME} matches 1 run return run data get storage {STORAGE_NAME} {value}\n"
-        
-        return result
+        return compile_while(self, tree)
     
     def break_(self, items):
         temp = self.get_temp()
@@ -1365,7 +1367,10 @@ execute if score #{temp} {SCOREBOARD_NAME} matches ..0 run data modify storage {
         command = f"scoreboard players set #{temp} {SCOREBOARD_NAME} 1\nreturn 0\n"
         return CometToken("operation", "break", command=command)
     def return_(self, items):
-        temp, command = self.to_storage(items[0])
+        value = items[0].value
+        path = self.variables[value][-1].temp if value in self.variables else ""
+        # return 전파는 경로를 scoreboard 이름에도 쓰므로 멤버/인덱스를 고정 슬롯에 보관한다.
+        temp, command = self.to_storage(items[0], copy="." in path[5:] or "[" in path)
         self.used_return[temp] = temp
         command += f"scoreboard players set #{temp} {SCOREBOARD_NAME} 1\n{NEW_LINE}{temp}{NEW_LINE}return run data get storage {STORAGE_NAME} {temp}\n"
         return CometToken("operation", "return", items[0].start_pos, end_pos=items[0].end_pos, column=items[0].column, command=command, line=items[0].line)
@@ -1472,23 +1477,15 @@ execute if score #{temp} {SCOREBOARD_NAME} matches ..0 run data modify storage {
     def block_entity(self, items): return self.execute_merge(items)
     def execute_if_data(self, items): return self.execute_merge(items)
     def execute_if_score(self, items): return self.execute_merge(items)
+    def visit_execute_if_function(self, tree):
+        child = tree.children[0]
+        if isinstance(child, Tree) and child.data == "if_function_block":
+            return compile_condition_function(self, child)
+        return self.execute_if_function([self.visit(child)])
+
     def execute_if_function(self, items):
-        if type(items[0]) == CometToken or type(items[0]) == Token:
-            command = items[0].value
-            return CometToken("minecraft", "if_function", items[0].start_pos, end_pos=items[-1].end_pos, column=items[0].column, command=command, line=items[0].line)
-
-        execute_filename = self.make_dump_function()
-        current_file = self.current_file
-        self.current_file = execute_filename
-        self.write("\n")
-        self.start(items[-1].children)
-        self.current_file = current_file
-        if self.is_module: command = f"{self.namespace}:{self.module_name}/{execute_filename[:-11]}"
-        else: command = f"{self.namespace}:{execute_filename[:-11]}"
-
-        self.used_return = {}
-
-        return CometToken("execute_if", command, command=command)
+        command = items[0].value
+        return CometToken("minecraft", "if_function", items[0].start_pos, end_pos=items[-1].end_pos, column=items[0].column, command=command, line=items[0].line)
 
     def item(self, items):
         result = items[0].value
@@ -1594,15 +1591,8 @@ execute if score #{temp} {SCOREBOARD_NAME} matches ..0 run data modify storage {
                 f"\"{name}\" is not defined",
             ))
             function_ = functions[name]
-            # 인자 넘겨주는 부분
-            for i in range(len(arguments)):
-                argument = arguments[i].children[0]
-                argument_value = argument.value
-                if argument_value in self.variables:
-                    if type(argument) == CometToken: command += argument.command
-                    command += f"data modify storage {STORAGE_NAME} {function_.inputs[i].temp} set from storage {STORAGE_NAME} {self.variables[argument_value][-1].temp}\n"
-                else:
-                    command += f"data modify storage {STORAGE_NAME} {function_.inputs[i].temp} set value {argument_value}\n"
+            self.is_parameter_cnt(function_.name, arguments, len(function_.inputs), items[1])
+            command = bind_arguments(self, arguments, function_.inputs)
             
             command += f"function {self.namespace}:{variable.value}/{name}\n"
             return CometToken("minecraft", function_.temp, items[0].start_pos, end_pos=items[1].end_pos, column=items[0].column, command=command, line=items[0].line)

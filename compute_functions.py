@@ -3,7 +3,14 @@
 import json
 import math
 
+from compute_operations import _may_change_operand
 from consts import CNAME, COMPUTE_FUNCTIONS, STORAGE_NAME, CometToken, error_as_txt
+
+
+FLOAT_BINARY_FUNCTIONS = {
+    "multiply": ("mul", ("inputs",)),
+    "divide": ("div", ("left", "right")),
+}
 
 
 def compute_function(generator, items):
@@ -15,10 +22,19 @@ def compute_function(generator, items):
 
     if generator.version < 260300:
         fail(f"{name} requires Minecraft 26.3 or later", "VersionError")
-    mode, fields = COMPUTE_FUNCTIONS[name]
+    binary = name in FLOAT_BINARY_FUNCTIONS
+    if binary:
+        provider_name, fields = FLOAT_BINARY_FUNCTIONS[name]
+        mode = "float"
+    else:
+        mode, fields = COMPUTE_FUNCTIONS[name]
+        provider_name = name
     arguments = [node.children[0] for node in items[1].children] if len(items) > 1 else []
     variadic = fields == ("inputs",)
-    if variadic:
+    if binary:
+        # mul provider의 inputs는 가변 길이지만 기존 multiply API는 인자 두 개를 받는다.
+        generator.is_parameter_cnt(name, arguments, 2, token)
+    elif variadic:
         if not arguments:
             fail(f"{name} expected at least 1 parameter")
     else:
@@ -36,13 +52,19 @@ def compute_function(generator, items):
             if isinstance(argument, CometToken):
                 commands += argument.command
             path = generator.variables[value][-1].temp
-            snapshot = generator.get_var_temp()
-            # A macro accepts the original numeric value without data-get rounding
-            # or undefined cross-type storage-provider conversion. Capture it before
-            # the next argument can call a function that overwrites its source.
-            commands += f"data modify storage {STORAGE_NAME} {snapshot} set from storage {STORAGE_NAME} {path}\n"
-            snapshots.append(snapshot)
-            operands.append(f"$(%s)" % snapshot.removeprefix("data."))
+            later = "".join(item.command or "" for item in arguments[index + 1:]
+                            if isinstance(item, CometToken))
+            if not binary or _may_change_operand(path, later):
+                snapshot = generator.get_var_temp()
+                # 뒤쪽 인자가 원본을 바꿀 때만 NBT 그대로 보관해 소수를 정수화하지 않는다.
+                commands += f"data modify storage {STORAGE_NAME} {snapshot} set from storage {STORAGE_NAME} {path}\n"
+                snapshots.append(snapshot)
+                path = snapshot
+            if binary:
+                operands.append(json.dumps({"type": "minecraft:storage", "storage": STORAGE_NAME,
+                                            "path": path}, separators=(",", ":")))
+            else:
+                operands.append(f"$(%s)" % path.removeprefix("data."))
             consumed.append(value)
         else:
             try:
@@ -62,7 +84,7 @@ def compute_function(generator, items):
         body = '"inputs":[' + ",".join(operands) + "]"
     else:
         body = ",".join(json.dumps(field) + ":" + value for field, value in zip(fields, operands))
-    provider = '{"type":"minecraft:' + name + '",' + body + "}"
+    provider = '{"type":"minecraft:' + provider_name + '",' + body + "}"
     temp = generator.get_temp()
     commands += f"data modify storage {STORAGE_NAME} {temp} set compute default {mode} {provider}\n"
     for snapshot in snapshots:

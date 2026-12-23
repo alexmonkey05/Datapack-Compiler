@@ -299,8 +299,8 @@ execute(if function {
 | `del(var)` | Deletes variable or storage data. |
 | `len(var)` | Returns length of array or string. |
 | `is_module()` | Checks if file is imported as module. |
-| `divide(a, b)` | Divides two numbers with 5 decimal precision. |
-| `multiply(a, b)` | Multiplies two numbers with 5 decimal precision. |
+| `divide(a, b)` | Divides two numbers using float compute on 26.3+. Older versions retain the display implementation with 5 decimal precision. |
+| `multiply(a, b)` | Multiplies two numbers using float compute on 26.3+. Older versions retain the display implementation with 5 decimal precision. |
 | `int(a)` | Converts to integer. |
 | `float(a)` | Converts to float. |
 | `double(a)` | Converts to double. |
@@ -315,21 +315,20 @@ When targeting Minecraft 26.3 or later, the following functions compile to `data
 | --- | --- |
 | `abs(x)`, `negate(x)` | Absolute value and sign reversal. |
 | `avg(x, ...)`, `min(x, ...)`, `max(x, ...)` | Mean, minimum, and maximum; require at least one argument. |
-| `add(x, ...)`, `mul(x, ...)`, `length(x, ...)` | Sum, product, and square root of the sum of squares; require at least one argument. |
-| `sub(a, b)`, `div(a, b)`, `mod(a, b)`, `pow(base, exponent)` | Subtraction, division, remainder, and exponentiation. |
+| `length(x, ...)` | Square root of the sum of squares; requires at least one argument. |
+| `pow(base, exponent)` | Exponentiation. |
 | `floor(x)`, `ceil(x)`, `truncate(x)`, `round(x)` | Round down, round up, truncate toward zero, and round to nearest (ties toward positive infinity). |
 | `sin(x)`, `cos(x)`, `sqrt(x)` | Sine and cosine in radians, and square root. |
 | `uniform(min, max)` | Random float within the specified range. |
 | `floor_div(a, b)`, `floor_mod(a, b)` | Floored integer division and its remainder. |
 | `binomial(n, p)` | Binomial random value from `n` trials with success probability `p`. |
 
-The default return type is a single-precision `float`. `floor_div`, `floor_mod`, and `binomial` return integers and require 32-bit integers for `a` and `b`, or `n`, respectively. `p` must be between 0 and 1. The binary `/` operator performs floored integer division; use `div` for floating-point division. Division by zero and domain errors follow Minecraft's compute rules at runtime.
+The default return type is a single-precision `float`. `floor_div`, `floor_mod`, and `binomial` return integers and require 32-bit integers for `a` and `b`, or `n`, respectively. `p` must be between 0 and 1. Use the `+`, `-`, `*`, `/`, and `%` operators for basic arithmetic; binary `/` performs floored integer division. Division by zero and domain errors follow Minecraft's compute rules at runtime.
 
 ```text
 var average = avg(1, 2)       // 1.5f
 var magnitude = length(3, 4) // 5.0f
 var root = sqrt(abs(-9))     // 3.0f
-var quotient = div(5, 2)     // 2.5f
 ```
 
 Examples and edge cases are in `example/compute.planet`. Compile it for 26.3 and run `/reload` to display expected and actual results. To rerun only the conversion tests, use `/function <namespace>:test_compute_conversions`. Command syntax and provider definitions are documented in the [official Minecraft 26.3 release notes](https://www.minecraft.net/en-us/article/minecraft-java-edition-26-3).

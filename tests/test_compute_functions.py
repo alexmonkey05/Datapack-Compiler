@@ -36,6 +36,18 @@ class ComputeFunctionsTest(unittest.TestCase):
         self.assertEqual(provider["inputs"], [1.5, 2.25, -3.5])
         self.assertNotIn("run data get", output)
 
+    def test_removed_arithmetic_builtins_and_preserved_operators(self):
+        for name in ("add", "sub", "mul", "div", "mod"):
+            with self.subTest(name=name):
+                with self.assertRaisesRegex(ValueError, "not defined"):
+                    self.compile(f"var x = {name}(7, 3)\n")
+                # Removed names remain available for user-defined functions.
+                self.compile(f"def {name}(var x, var y) {{ return x }}\nvar z = {name}(7, 3)\n")
+        source = "\n".join(f"var x{i} = 7 {operator} 3" for i, operator in enumerate(("+", "-", "*", "/", "%")))
+        output = "".join(self.compile(source + "\n").values())
+        for provider in ("add", "sub", "mul", "floor_div", "floor_mod"):
+            self.assertIn(f'"type":"minecraft:{provider}"', output)
+
     def test_nested_calls_use_macros_and_preserve_values(self):
         files = self.compile("var a = -2.5\nvar result = avg(abs(a), sqrt(9), 4.5)\n")
         output = "".join(files.values())
@@ -122,6 +134,113 @@ class ComputeFunctionsTest(unittest.TestCase):
             with self.subTest(expression=expression):
                 with self.assertRaisesRegex(ValueError, message):
                     self.compile(f"var x = {expression}\n")
+
+    def test_float_multiply_and_divide_provider_shapes(self):
+        cases = [
+            ("multiply(2, 3)", {"type": "minecraft:mul", "inputs": [2, 3]}),
+            ("multiply(1.5, 0.000001)", {"type": "minecraft:mul", "inputs": [1.5, 0.000001]}),
+            ("divide(7, 2)", {"type": "minecraft:div", "left": 7, "right": 2}),
+            ("divide(-1.5f, 2.25d)", {"type": "minecraft:div", "left": -1.5, "right": 2.25}),
+        ]
+        for expression, expected in cases:
+            with self.subTest(expression=expression):
+                output = "".join(self.compile(f"var result = {expression}\n").values())
+                line = next(line for line in output.splitlines() if "set compute" in line)
+                self.assertEqual(json.loads(line.split("set compute default float ")[1]), expected)
+                self.assertNotIn("40planet:calc", output)
+                self.assertNotIn("0-0-0-0-a", output)
+                self.assertNotIn("run data get", output)
+
+    def test_float_binary_variables_and_nested_calls_preserve_fractions(self):
+        output = "".join(self.compile(
+            "var i = 7\nvar f = 0.0001\nvar d = 1.25d\nvar arr = [2.5]\n"
+            "var result = multiply(divide(i, f), multiply(d, arr[0]))\n").values())
+        self.assertEqual(output.count('"type":"minecraft:mul"'), 2)
+        self.assertEqual(output.count('"type":"minecraft:div"'), 1)
+        self.assertIn("set compute default float", output)
+        self.assertNotIn("$(", output)
+        self.assertNotIn("with storage 40planet:value data", output)
+        self.assertIn("data.pack_var_temp4[0]", output)
+        self.assertNotIn("data remove storage 40planet:value data.", output)
+        self.assertNotIn("run data get", output)
+        self.assertNotIn("40planet:calc", output)
+        self.assertNotIn("data modify entity", output)
+
+    def test_float_binary_captures_repeated_return_before_next_call(self):
+        for name in ("multiply", "divide"):
+            with self.subTest(name=name):
+                files = self.compile(f"def number() {{ return 3 }}\nvar result = {name}(number(), number())\n")
+                load = next(text for path, text in files.items() if path.endswith("load.mcfunction"))
+                before_second = load.rsplit("function pack:number\n", 1)[0]
+                between = before_second.split("function pack:number\n", 1)[1]
+                self.assertIn("set from storage 40planet:value temp.pack_fun_temp1", between)
+                self.assertNotIn("run data get", load)
+                self.assertNotIn("$(", "".join(files.values()))
+
+    def test_float_binary_variables_use_original_storage_paths(self):
+        for name in ("multiply", "divide"):
+            for literal in ("7", "0.0001", "1.25d"):
+                with self.subTest(name=name, literal=literal):
+                    files = self.compile(f"var value = {literal}\nvar result = {name}(value, 0.0001)\n")
+                    output = "".join(files.values())
+                    line = next(line for line in output.splitlines() if "set compute default float " in line)
+                    provider = json.loads(line.split("set compute default float ")[1])
+                    operand = provider["inputs"][0] if name == "multiply" else provider["left"]
+                    self.assertEqual(operand, {"type": "minecraft:storage", "storage": "40planet:value",
+                                               "path": "data.pack_var_temp1"})
+                    self.assertNotIn("$(", output)
+                    self.assertNotIn("run data get", output)
+                    self.assertNotIn("set from storage 40planet:value data.pack_var_temp1", output)
+                    self.assertEqual(len(files), 1)
+
+    def test_float_binary_captures_changed_source_without_numeric_macros(self):
+        for name in ("multiply", "divide"):
+            with self.subTest(name=name):
+                files = self.compile(
+                    "var value = 0.0001\ndef change() { value = 2 return 3 }\n"
+                    f"var result = {name}(value, change())\n")
+                load = next(text for path, text in files.items() if path.endswith("load.mcfunction"))
+                line = next(line for line in load.splitlines() if "set compute default float " in line)
+                provider = json.loads(line.split("set compute default float ")[1])
+                operand = provider["inputs"][0] if name == "multiply" else provider["left"]
+                self.assertNotEqual(operand["path"], "data.pack_var_temp1")
+                capture = f'{operand["path"]} set from storage 40planet:value data.pack_var_temp1'
+                self.assertLess(load.index(capture), load.index("function pack:change"))
+                self.assertIn(f'data remove storage 40planet:value {operand["path"]}', load)
+                self.assertNotIn("run data get", load)
+                self.assertNotIn("$(", "".join(files.values()))
+
+    def test_float_binary_keeps_two_argument_contract(self):
+        for name in ("multiply", "divide"):
+            for args in ("", "1", "1,2,3"):
+                with self.subTest(name=name, args=args):
+                    with self.assertRaisesRegex(ValueError, "expected.*2"):
+                        self.compile(f"var result = {name}({args})\n")
+            for value, message in [('"text"', "numeric"), ("missing", "not defined")]:
+                with self.subTest(name=name, value=value):
+                    with self.assertRaisesRegex(ValueError, message):
+                        self.compile(f"var result = {name}(1, {value})\n")
+
+    def test_float_binary_retains_legacy_display_for_older_versions(self):
+        for version in ("1.21", "26.2"):
+            for name in ("multiply", "divide"):
+                with self.subTest(version=version, name=name):
+                    output = "".join(self.compile(f"var result = {name}(7, 2)\n", version).values())
+                    self.assertNotIn("set compute", output)
+                    self.assertIn("data modify entity 0-0-0-0-a transformation", output)
+        self.assertIn("compute default float", "".join(self.compile(
+            "var result = multiply(7, 0.0001)\n", 260400).values()))
+
+    def test_float_binary_does_not_change_integer_operators(self):
+        output = "".join(self.compile(
+            "var a = multiply(7, 0.0001)\nvar b = divide(7, 2)\n"
+            "var c = 7 * 3\nvar d = 7 / 2\n").values())
+        providers = [(line.split("set compute default ")[1].split(" ", 1)[0],
+                      json.loads(line.split("set compute default ")[1].split(" ", 1)[1]))
+                     for line in output.splitlines() if "set compute default " in line]
+        self.assertEqual([(mode, provider["type"]) for mode, provider in providers],
+                         [("float", "minecraft:mul"), ("float", "minecraft:div"),
+                          ("integer", "minecraft:mul"), ("integer", "minecraft:floor_div")])
 
 
 if __name__ == "__main__":

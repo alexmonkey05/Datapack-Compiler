@@ -16,8 +16,7 @@ INTERPRETE_THESE = ("operator", "call_function", "make_array", "make_nbt", "make
 COMPUTE_FUNCTIONS = {
     **{name: ("float", ("input",)) for name in
        ("abs", "negate", "floor", "ceil", "truncate", "round", "sin", "cos", "sqrt")},
-    **{name: ("float", ("inputs",)) for name in ("avg", "min", "max", "length", "add", "mul")},
-    **{name: ("float", ("left", "right")) for name in ("sub", "div", "mod")},
+    **{name: ("float", ("inputs",)) for name in ("avg", "min", "max", "length")},
     "pow": ("float", ("base", "exponent")),
     "uniform": ("float", ("min", "max")),
     "floor_div": ("integer", ("left", "right")),
